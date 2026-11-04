@@ -230,7 +230,7 @@ function registrarPedido(datos) {
 }
 
 function obtenerDetallePedido(pedidoId, pinIngresado) {
-  const PIN_CORRECTO = '1234';
+  const PIN_CORRECTO = '----';
   if (pinIngresado !== PIN_CORRECTO) {
     return { error: 'PIN incorrecto' };
   }
