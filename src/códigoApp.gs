@@ -12,14 +12,17 @@ function doGet(e) {
 
 function obtenerDatosIniciales() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  
+
   // 1. Personal
   const shPersonal = ss.getSheetByName('Personal');
   let personal = [];
+
   if (shPersonal) {
     const lastRowPersonal = shPersonal.getLastRow();
+
     if (lastRowPersonal > 1) {
       const personalData = shPersonal.getRange(2, 1, lastRowPersonal - 1, 3).getValues();
+
       personal = personalData
         .filter(r => String(r[0]).trim() !== '')
         .map(r => ({
@@ -33,69 +36,162 @@ function obtenerDatosIniciales() {
   // 2. Insumos
   const shInsumos = ss.getSheetByName('Insumos');
   let insumos = [];
+
   if (shInsumos) {
     const lastRowInsumos = shInsumos.getLastRow();
+
     if (lastRowInsumos > 1) {
-      // Tomamos hasta la columna 6 (F: COSTO POR UNIDAD)
-      const numCols = Math.max(shInsumos.getLastColumn(), 6);
-      const insumosData = shInsumos.getRange(2, 1, lastRowInsumos - 1, numCols).getValues();
-      
+      // A:K para obtener también el stock actual de la columna K.
+      const insumosData = shInsumos.getRange(2, 1, lastRowInsumos - 1, 11).getValues();
+
       insumos = insumosData
-        .filter(r => String(r[1]).trim() !== '') // Muestra mientras tenga NOMBRE en Columna B
+        .filter(r => String(r[1]).trim() !== '')
         .map(r => ({
           id: String(r[0]).trim(),
           nombre: String(r[1]).trim(),
           categoria: String(r[2]).trim(),
-          precio: Number(r[5]) || 0 // Columna F: COSTO POR UNIDAD
+          precio: Number(r[5]) || 0,
+          stockDisponible: Math.max(0, Number(r[10]) || 0)
         }));
     }
   }
 
-  return { personal: personal, insumos: insumos };
+  return {
+    personal: personal,
+    insumos: insumos
+  };
 }
 
 function registrarPedido(datos) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getSheetByName('Registro_Pedidos');
-  const sheetDetalle = ss.getSheetByName('Detalle_Pedidos');
-  const fecha = new Date();
-  const pedidoId = 'PED-' + Date.now().toString().slice(-6);
+  const lock = LockService.getScriptLock();
 
-  let totalEstimado = 0;
-  const filasDetalle = [];
+  try {
+    lock.waitLock(30000);
 
-  const itemsGuardar = datos.items.map(it => {
-    const subtotal = Number(it.cantidad) * Number(it.precioUnitario || 0);
-    totalEstimado += subtotal;
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName('Registro_Pedidos');
+    const sheetDetalle = ss.getSheetByName('Detalle_Pedidos');
+    const shInsumos = ss.getSheetByName('Insumos');
 
-    filasDetalle.push([
-      pedidoId,
-      fecha,
-      datos.nombre,
-      datos.entidad,
-      datos.departamento,
-      it.nombre,
-      Number(it.cantidad),
-      Number(it.precioUnitario || 0),
-      subtotal,
-      'Aprobado'
-    ]);
+    if (!sheet || !sheetDetalle || !shInsumos) {
+      return { error: 'No se encontraron todas las hojas necesarias para registrar el pedido.' };
+    }
 
-    return {
-      nombre: it.nombre,
-      cantidad: it.cantidad,
-      precioUnitario: it.precioUnitario
-    };
-  });
+    if (!datos || !Array.isArray(datos.items) || datos.items.length === 0) {
+      return { error: 'El pedido no contiene insumos.' };
+    }
 
-  let lineasTexto = itemsGuardar.map(it => `${it.cantidad}x ${it.nombre}`).join(' | ');
-  if (datos.comentario) {
-    lineasTexto += ` (Nota: ${datos.comentario})`;
-  }
+    // Leer stock actual directamente desde la columna K.
+    SpreadsheetApp.flush();
 
-  const detalleCompleto = `${lineasTexto} [[JSON:${JSON.stringify({ items: itemsGuardar, comentario: datos.comentario || '' })}]]`;
+    const lastRowInsumos = shInsumos.getLastRow();
 
-  if (sheet) {
+    if (lastRowInsumos <= 1) {
+      return { error: 'No hay insumos registrados en el inventario.' };
+    }
+
+    const insumosData = shInsumos
+      .getRange(2, 1, lastRowInsumos - 1, 11)
+      .getValues();
+
+    const inventario = new Map();
+
+    insumosData.forEach(r => {
+      const id = String(r[0]).trim();
+
+      if (id !== '') {
+        inventario.set(id, {
+          nombre: String(r[1]).trim(),
+          precio: Number(r[5]) || 0,
+          stock: Math.max(0, Number(r[10]) || 0)
+        });
+      }
+    });
+
+    // Agrupar cantidades para evitar duplicados del mismo insumo.
+    const cantidadesSolicitadas = new Map();
+
+    datos.items.forEach(it => {
+      const id = String(it.id || '').trim();
+      const cantidad = Number(it.cantidad);
+
+      if (!id || !Number.isInteger(cantidad) || cantidad <= 0) {
+        throw new Error('El pedido contiene un insumo o una cantidad inválida.');
+      }
+
+      cantidadesSolicitadas.set(
+        id,
+        (cantidadesSolicitadas.get(id) || 0) + cantidad
+      );
+    });
+
+    // Validar disponibilidad de todos los insumos.
+    for (const [id, cantidad] of cantidadesSolicitadas) {
+      const insumo = inventario.get(id);
+
+      if (!insumo) {
+        return { error: 'Uno de los insumos solicitados ya no existe en el inventario. Actualiza la página.' };
+      }
+
+      if (cantidad > insumo.stock) {
+        return {
+          error: 'Stock insuficiente de "' + insumo.nombre +
+            '". Disponible: ' + insumo.stock +
+            ' unidades. Solicitado: ' + cantidad + '.'
+        };
+      }
+    }
+
+    // Preparar pedido con datos oficiales del inventario.
+    const fecha = new Date();
+    const pedidoId = 'PED-' + Date.now().toString().slice(-6);
+
+    let totalEstimado = 0;
+    const filasDetalle = [];
+    const itemsGuardar = [];
+
+    cantidadesSolicitadas.forEach((cantidad, id) => {
+      const insumo = inventario.get(id);
+      const subtotal = cantidad * insumo.precio;
+
+      totalEstimado += subtotal;
+
+      filasDetalle.push([
+        pedidoId,
+        fecha,
+        datos.nombre,
+        datos.entidad,
+        datos.departamento,
+        insumo.nombre,
+        cantidad,
+        insumo.precio,
+        subtotal,
+        'Aprobado'
+      ]);
+
+      itemsGuardar.push({
+        id: id,
+        nombre: insumo.nombre,
+        cantidad: cantidad,
+        precioUnitario: insumo.precio
+      });
+    });
+
+    let lineasTexto = itemsGuardar
+      .map(it => `${it.cantidad}x ${it.nombre}`)
+      .join(' | ');
+
+    if (datos.comentario) {
+      lineasTexto += ` (Nota: ${datos.comentario})`;
+    }
+
+    const detalleCompleto =
+      `${lineasTexto} [[JSON:${JSON.stringify({
+        items: itemsGuardar,
+        comentario: datos.comentario || ''
+      })}]]`;
+
+    // Registrar pedido.
     sheet.appendRow([
       pedidoId,
       fecha,
@@ -105,19 +201,32 @@ function registrarPedido(datos) {
       detalleCompleto,
       totalEstimado
     ]);
+
+    // Registrar detalle.
+    sheetDetalle
+      .getRange(sheetDetalle.getLastRow() + 1, 1, filasDetalle.length, 10)
+      .setValues(filasDetalle);
+
+    SpreadsheetApp.flush();
+
+    descontarStockInsumos(itemsGuardar);
+
+    return {
+      exito: true,
+      pedidoId: pedidoId,
+      appUrl: ScriptApp.getService().getUrl()
+    };
+
+  } catch (error) {
+    return {
+      error: error.message || 'No fue posible registrar el pedido.'
+    };
+
+  } finally {
+    if (lock.hasLock()) {
+      lock.releaseLock();
+    }
   }
-
-  if (sheetDetalle && filasDetalle.length > 0) {
-    sheetDetalle.getRange(sheetDetalle.getLastRow() + 1, 1, filasDetalle.length, 10).setValues(filasDetalle);
-  }
-
-  descontarStockInsumos(itemsGuardar);
-
-  return { 
-    exito: true, 
-    pedidoId: pedidoId,
-    appUrl: ScriptApp.getService().getUrl()
-  };
 }
 
 function obtenerDetallePedido(pedidoId, pinIngresado) {
@@ -243,7 +352,7 @@ function actualizarDetalleEncargado(fila, itemsActualizados, comentario, pinIngr
 }
 
 function anularPedidoEncargado(fila, pedidoId, solicitante, motivo, pinIngresado) {
-  const PIN_CORRECTO = '0000';
+  const PIN_CORRECTO = '1234';
   if (pinIngresado !== PIN_CORRECTO) {
     return { error: 'PIN incorrecto' };
   }
