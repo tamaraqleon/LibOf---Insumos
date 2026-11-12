@@ -4,7 +4,7 @@
 
 // 1. Descontar stock
 function descontarStockInsumos(items) {
-  // Manejado en tiempo real por fórmula en Google Sheets.
+  // Manejado en tiempo real por fórmula en Sheets.
   return;
 }
 
@@ -83,8 +83,6 @@ function ejecutarCierreMensual() {
   // Col H (8: Nueva Compra Cantidad) = 0
   shInsumos.getRange(2, 8, cerosCompras.length, 1).setValues(cerosCompras);
 
-  // NOTA: No tocamos la columna J (Total Pedidos) porque es una fórmula matricial.
-  // Para reiniciar los pedidos del mes, se archiva o limpia la pestaña Detalle_Pedidos.
 }
 
 

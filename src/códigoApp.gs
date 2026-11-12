@@ -230,7 +230,6 @@ function registrarPedido(datos) {
 }
 
 function obtenerDetallePedido(pedidoId, pinIngresado) {
-  const PIN_CORRECTO = '----';
   if (pinIngresado !== PIN_CORRECTO) {
     return { error: 'PIN incorrecto' };
   }
@@ -392,9 +391,245 @@ function anularPedidoEncargado(fila, pedidoId, solicitante, motivo, pinIngresado
       }
     } catch(e) {}
   }
-
   return { exito: true };
 }
+
+function inicializarRegistroIDs() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const shInsumos = ss.getSheetByName('Insumos');
+  const shRegistro = ss.getSheetByName('Registro_ID_Insumos');
+
+  if (!shInsumos || !shRegistro) {
+    throw new Error('No se encontraron las hojas necesarias.');
+  }
+
+  const ultimaFila = shInsumos.getLastRow();
+
+  if (ultimaFila <= 1) {
+    return 'No hay identificadores para registrar.';
+  }
+
+  const ids = shInsumos
+    .getRange(2, 1, ultimaFila - 1, 1)
+    .getValues()
+    .flat()
+    .map(id => String(id).trim())
+    .filter(id => /^INS-\d+$/.test(id));
+
+  const ultimaFilaRegistro = shRegistro.getLastRow();
+
+  const existentes = ultimaFilaRegistro > 1
+    ? shRegistro.getRange(2, 1, ultimaFilaRegistro - 1, 1)
+        .getValues()
+        .flat()
+        .map(id => String(id).trim())
+    : [];
+
+  const registrados = new Set(existentes);
+  const nuevos = [];
+  const fecha = new Date();
+
+  ids.forEach(id => {
+    if (!registrados.has(id)) {
+      nuevos.push([id, '', fecha, 'RESERVADO']);
+      registrados.add(id);
+    }
+  });
+
+  if (nuevos.length > 0) {
+    shRegistro
+      .getRange(shRegistro.getLastRow() + 1, 1, nuevos.length, 4)
+      .setValues(nuevos);
+  }
+}
+
+function prepararCatalogoParaAltaAutomatica() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const shInsumos = ss.getSheetByName('Insumos');
+  const shRegistro = ss.getSheetByName('Registro_ID_Insumos');
+
+  if (!shInsumos || !shRegistro) {
+    throw new Error('No se encontraron las hojas necesarias.');
+  }
+
+  const ultimaFila = shInsumos.getLastRow();
+
+  if (ultimaFila <= 1) {
+    return 'No hay filas que preparar.';
+  }
+
+  const datos = shInsumos
+    .getRange(2, 1, ultimaFila - 1, 2)
+    .getValues();
+
+  const idsRegistro = shRegistro.getLastRow() > 1
+    ? shRegistro.getRange(2, 1, shRegistro.getLastRow() - 1, 1)
+        .getValues()
+        .flat()
+        .map(id => String(id).trim())
+    : [];
+
+  const registrados = new Set(idsRegistro);
+
+  let maximo = 0;
+  const filasConID = [];
+
+  datos.forEach((fila, i) => {
+    const id = String(fila[0]).trim();
+    const nombre = String(fila[1]).trim();
+
+    if (id && /^INS-\d+$/.test(id)) {
+      if (nombre) {
+        throw new Error(
+          'La fila ' + (i + 2) + ' todavía tiene un producto. No se modificó nada.'
+        );
+      }
+
+      if (!registrados.has(id)) {
+        throw new Error(
+          'El ID ' + id + ' no está en el registro permanente.'
+        );
+      }
+
+      maximo = Math.max(maximo, Number(id.split('-')[1]));
+      filasConID.push(i + 2);
+    }
+  });
+
+  if (filasConID.length === 0) {
+    throw new Error('No se encontraron ID para preparar.');
+  }
+
+  filasConID.forEach(fila => {
+    shInsumos.getRange(fila, 1).clearContent();
+  });
+
+  PropertiesService.getScriptProperties()
+    .setProperty('ULTIMO_ID_INSUMO', String(maximo));
+
+  return filasConID.length +
+    ' identificadores liberados del catálogo. El próximo será INS-' +
+    String(maximo + 1).padStart(2, '0') + '.';
+}
+
+
+function procesarEdicionInsumos(e) {
+  if (!e || !e.range) return;
+
+  const hoja = e.range.getSheet();
+
+  if (hoja.getName() !== 'Insumos') return;
+
+  const primeraColumna = e.range.getColumn();
+  const ultimaColumna = primeraColumna + e.range.getNumColumns() - 1;
+
+  // Solo actuar si la edición incluye la columna B (nombre).
+  if (primeraColumna > 2 || ultimaColumna < 2) return;
+
+  const lock = LockService.getScriptLock();
+
+  try {
+    lock.waitLock(30000);
+
+    const ss = e.source;
+    const shRegistro = ss.getSheetByName('Registro_ID_Insumos');
+
+    if (!shRegistro) {
+      throw new Error('No existe la hoja Registro_ID_Insumos.');
+    }
+
+    const propiedades = PropertiesService.getScriptProperties();
+
+    const ultimaFilaRegistro = shRegistro.getLastRow();
+
+    const registros = ultimaFilaRegistro > 1
+      ? shRegistro.getRange(2, 1, ultimaFilaRegistro - 1, 4).getValues()
+      : [];
+
+    let maximo = Number(
+      propiedades.getProperty('ULTIMO_ID_INSUMO') || 0
+    );
+
+    const idsRegistrados = new Set();
+
+    registros.forEach(r => {
+      const id = String(r[0]).trim();
+
+      if (/^INS-\d+$/.test(id)) {
+        idsRegistrados.add(id);
+        maximo = Math.max(maximo, Number(id.split('-')[1]));
+      }
+    });
+
+    const primeraFila = e.range.getRow();
+    const cantidadFilas = e.range.getNumRows();
+
+    for (let i = 0; i < cantidadFilas; i++) {
+      const fila = primeraFila + i;
+
+      if (fila < 2) continue;
+
+      const datos = hoja.getRange(fila, 1, 1, 2).getValues()[0];
+
+      const idActual = String(datos[0]).trim();
+      const nombre = String(datos[1]).trim();
+
+      if (!nombre || idActual) continue;
+
+      maximo++;
+
+      const nuevoID = 'INS-' + String(maximo).padStart(2, '0');
+
+      if (idsRegistrados.has(nuevoID)) {
+        throw new Error('El identificador ' + nuevoID + ' ya existe.');
+      }
+
+      hoja.getRange(fila, 1).setValue(nuevoID);
+
+      shRegistro.appendRow([
+        nuevoID,
+        nombre,
+        new Date(),
+        'ACTIVO'
+      ]);
+
+      idsRegistrados.add(nuevoID);
+
+      propiedades.setProperty(
+        'ULTIMO_ID_INSUMO',
+        String(maximo)
+      );
+    }
+
+  } finally {
+    if (lock.hasLock()) {
+      lock.releaseLock();
+    }
+  }
+}
+
+function instalarGeneradorAutomaticoIDs() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // Evitar instalar el mismo disparador varias veces.
+  const disparadores = ScriptApp.getProjectTriggers();
+
+  disparadores.forEach(trigger => {
+    if (trigger.getHandlerFunction() === 'procesarEdicionInsumos') {
+      ScriptApp.deleteTrigger(trigger);
+    }
+  });
+
+  ScriptApp.newTrigger('procesarEdicionInsumos')
+    .forSpreadsheet(ss)
+    .onEdit()
+    .create();
+
+  return 'Generador automático de ID instalado correctamente.';
+}
+
+
+
 
 
 
