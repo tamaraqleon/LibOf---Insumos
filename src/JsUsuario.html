@@ -3,6 +3,7 @@
   var insumos = [];
   var pedidoSeleccionado = {};
   var mensajeWspActual = "";
+  var pedidoPendienteCancelacion = null;
 
   function guardarDatoLocal(clave, valor) {
     try { localStorage.setItem(clave, valor); } catch(e) {}
@@ -48,8 +49,8 @@
 
     var usuarioGuardado = leerDatoLocal('usuario_recordado_libof');
     if (usuarioGuardado) {
-      var indiceEncontrado = personal.findIndex(function(p) { 
-        return p.nombre.trim().toLowerCase() === usuarioGuardado.trim().toLowerCase(); 
+      var indiceEncontrado = personal.findIndex(function(p) {
+        return p.nombre.trim().toLowerCase() === usuarioGuardado.trim().toLowerCase();
       });
 
       if (indiceEncontrado !== -1) {
@@ -59,6 +60,7 @@
     }
 
     renderizarInsumos(insumos);
+    renderizarResumenPedido();
   }
 
   function actualizarDatosUsuario() {
@@ -90,44 +92,41 @@
   }
 
   function renderizarInsumos(lista) {
-  var contenedor = document.getElementById('lista-insumos');
-  var badgeContador = document.getElementById('contador-catalogo');
+    var contenedor = document.getElementById('lista-insumos');
+    var badgeContador = document.getElementById('contador-catalogo');
 
-  if (badgeContador) badgeContador.innerText = lista.length + ' ítems';
+    if (badgeContador) badgeContador.innerText = lista.length + ' ítems';
 
-  if (lista.length === 0) {
-    contenedor.innerHTML = '<p class="text-xs text-slate-400 text-center py-4">No se encontraron artículos.</p>';
-    return;
+    if (lista.length === 0) {
+      contenedor.innerHTML = '<p class="text-xs text-slate-400 text-center py-4">No se encontraron artículos.</p>';
+      return;
+    }
+
+    contenedor.innerHTML = lista.map(function(item) {
+      var cant = pedidoSeleccionado[item.id] || 0;
+      var stock = Math.max(0, Number(item.stockDisponible) || 0);
+      var agotado = stock === 0;
+      var limiteAlcanzado = cant >= stock;
+
+      return '' +
+        '<div class="flex justify-between items-center p-2.5 bg-slate-50 border border-slate-200 rounded-lg">' +
+          '<div class="flex-1 pr-2">' +
+            '<p class="text-sm font-medium text-slate-800">' + item.nombre + '</p>' +
+            '<p class="text-[11px] text-slate-400 font-mono">' + item.categoria + '</p>' +
+          '</div>' +
+          '<div class="flex items-center gap-2">' +
+            '<button onclick="cambiarCantidad(\'' + item.id + '\', -1)" ' +
+              'class="w-7 h-7 bg-slate-200 rounded-lg text-slate-700 font-bold active:bg-slate-300">-</button>' +
+            '<span id="cant-' + item.id + '" class="w-6 text-center text-sm font-semibold">' + cant + '</span>' +
+            '<button onclick="cambiarCantidad(\'' + item.id + '\', 1)" ' +
+              (agotado || limiteAlcanzado ? 'disabled ' : '') +
+              'class="w-7 h-7 rounded-lg text-white font-bold ' +
+              (agotado || limiteAlcanzado ? 'bg-slate-300 cursor-not-allowed' : 'bg-emerald-600 active:bg-emerald-700') +
+              '">+</button>' +
+          '</div>' +
+        '</div>';
+    }).join('');
   }
-
-  contenedor.innerHTML = lista.map(function(item) {
-    var cant = pedidoSeleccionado[item.id] || 0;
-    var stock = Math.max(0, Number(item.stockDisponible) || 0);
-    var agotado = stock === 0;
-    var limiteAlcanzado = cant >= stock;
-
-    return '' +
-      '<div class="flex justify-between items-center p-2.5 bg-slate-50 border border-slate-200 rounded-lg">' +
-        '<div class="flex-1 pr-2">' +
-          '<p class="text-sm font-medium text-slate-800">' + item.nombre + '</p>' +
-          '<p class="text-[11px] text-slate-400 font-mono">' + item.categoria + '</p>' +
-          '<p class="text-[11px] ' + (agotado ? 'text-red-500 font-semibold' : 'text-slate-500') + '">' +
-            (agotado ? 'Agotado' : 'Stock disponible: ' + stock) +
-          '</p>' +
-        '</div>' +
-        '<div class="flex items-center gap-2">' +
-          '<button onclick="cambiarCantidad(\'' + item.id + '\', -1)" ' +
-            'class="w-7 h-7 bg-slate-200 rounded-lg text-slate-700 font-bold active:bg-slate-300">-</button>' +
-          '<span id="cant-' + item.id + '" class="w-6 text-center text-sm font-semibold">' + cant + '</span>' +
-          '<button onclick="cambiarCantidad(\'' + item.id + '\', 1)" ' +
-            (agotado || limiteAlcanzado ? 'disabled ' : '') +
-            'class="w-7 h-7 rounded-lg text-white font-bold ' +
-            (agotado || limiteAlcanzado ? 'bg-slate-300 cursor-not-allowed' : 'bg-emerald-600 active:bg-emerald-700') +
-            '">+</button>' +
-        '</div>' +
-      '</div>';
-  }).join('');
-}
 
   function filtrarInsumos() {
     var q = document.getElementById('buscador').value.toLowerCase();
@@ -137,131 +136,151 @@
     renderizarInsumos(filtrados);
   }
 
-  function cambiarCantidad(id, delta) {
-  var insumo = insumos.find(function(i) {
-    return i.id === id;
-  });
+function renderizarResumenPedido() {
+  var panel = document.getElementById('resumen-pedido-flotante');
+  var lista = document.getElementById('resumen-pedido-lista');
+  var contador = document.getElementById('resumen-pedido-contador');
 
-  if (!insumo) return;
+  if (!panel || !lista || !contador) return;
 
-  var stock = Math.max(0, Number(insumo.stockDisponible) || 0);
-  var actual = pedidoSeleccionado[id] || 0;
-  var nuevo = actual + delta;
+  var ids = Object.keys(pedidoSeleccionado);
 
-  if (nuevo < 0) nuevo = 0;
+  lista.innerHTML = '';
 
-  if (nuevo > stock) {
-    alert('No puedes solicitar más unidades de las disponibles. Stock actual: ' + stock + '.');
+  if (ids.length === 0) {
+    panel.classList.add('hidden');
     return;
   }
 
-  if (nuevo === 0) {
-    delete pedidoSeleccionado[id];
-  } else {
-    pedidoSeleccionado[id] = nuevo;
-  }
+  panel.classList.remove('hidden');
 
-  var totalItems = Object.keys(pedidoSeleccionado).length;
-  document.getElementById('badge-items').innerText = totalItems + ' seleccionados';
+  contador.innerText = ids.length +
+    (ids.length === 1 ? ' producto' : ' productos');
 
-  // Actualizar catálogo y estado de los botones.
-  filtrarInsumos();
-}
-
-  function enviarSolicitud() {
-  var idx = document.getElementById('select-usuario').value;
-
-  if (idx === "") {
-    alert("Por favor selecciona quién eres.");
-    return;
-  }
-
-  var itemsIds = Object.keys(pedidoSeleccionado);
-
-  if (itemsIds.length === 0) {
-    alert("Debes agregar al menos 1 insumo a la solicitud.");
-    return;
-  }
-
-  var u = personal[idx];
-
-  var itemsPayload = [];
-
-  for (var i = 0; i < itemsIds.length; i++) {
-    var id = itemsIds[i];
-
-    var insumoObj = insumos.find(function(item) {
+  ids.forEach(function(id) {
+    var insumo = insumos.find(function(item) {
       return item.id === id;
     });
 
-    if (!insumoObj) {
-      alert("Uno de los insumos ya no existe. Actualiza la página.");
-      return;
-    }
+    if (!insumo) return;
 
-    var cantidad = Number(pedidoSeleccionado[id]);
-    var stock = Math.max(0, Number(insumoObj.stockDisponible) || 0);
+    var cantidad = pedidoSeleccionado[id];
 
-    if (!Number.isInteger(cantidad) || cantidad <= 0) {
-      alert("No puedes enviar un pedido con cantidades iguales o inferiores a cero.");
-      return;
-    }
+    var fila = document.createElement('div');
+    fila.className = 'flex justify-between items-center gap-2 text-xs py-1 border-b border-slate-100 last:border-0';
 
-    if (stock <= 0 || cantidad > stock) {
-      alert(
-        'Stock insuficiente de "' + insumoObj.nombre +
-        '". Disponible: ' + stock +
-        ' unidades. Solicitado: ' + cantidad + '.'
-      );
+    var nombre = document.createElement('span');
+    nombre.className = 'text-slate-700 flex-1 min-w-0 truncate';
+    nombre.textContent = insumo.nombre;
 
-      google.script.run
-        .withSuccessHandler(cargarDatos)
-        .obtenerDatosIniciales();
+    var acciones = document.createElement('div');
+    acciones.className = 'flex items-center gap-2 shrink-0';
 
-      return;
-    }
+    var cantidadTexto = document.createElement('span');
+    cantidadTexto.className = 'font-bold text-emerald-700';
+    cantidadTexto.textContent = '× ' + cantidad;
 
-    itemsPayload.push({
-      id: insumoObj.id,
-      nombre: insumoObj.nombre,
-      cantidad: cantidad,
-      precioUnitario: insumoObj.precio
+    var quitar = document.createElement('button');
+    quitar.type = 'button';
+    quitar.className = 'w-6 h-6 rounded-md bg-slate-100 text-slate-600 font-bold active:bg-rose-100 active:text-rose-700';
+    quitar.textContent = '−';
+    quitar.title = 'Quitar una unidad';
+
+    quitar.addEventListener('click', function() {
+      cambiarCantidad(id, -1);
     });
+
+    acciones.appendChild(cantidadTexto);
+    acciones.appendChild(quitar);
+
+    fila.appendChild(nombre);
+    fila.appendChild(acciones);
+
+    lista.appendChild(fila);
+  });
+}
+
+  function cambiarCantidad(id, delta) {
+
+    console.log('CAMBIAR CANTIDAD EJECUTADO');
+
+    var insumo = insumos.find(function(i) {
+      return i.id === id;
+    });
+
+    if (!insumo) return;
+
+    var stock = Math.max(0, Number(insumo.stockDisponible) || 0);
+    var actual = pedidoSeleccionado[id] || 0;
+    var nuevo = actual + delta;
+
+    if (nuevo < 0) nuevo = 0;
+
+    if (nuevo > stock) {
+      alert('No puedes solicitar más unidades de las disponibles. Stock actual: ' + stock + '.');
+      return;
+    }
+
+    if (nuevo === 0) {
+      delete pedidoSeleccionado[id];
+    } else {
+      pedidoSeleccionado[id] = nuevo;
+    }
+
+    var totalItems = Object.keys(pedidoSeleccionado).length;
+    document.getElementById('badge-items').innerText = totalItems + ' seleccionados';
+
+    // Actualizar catálogo y estado de los botones.
+    filtrarInsumos();
+    renderizarResumenPedido();
   }
 
-  var comentarioTexto = document.getElementById('comentario').value.trim();
-  var btn = document.getElementById('btn-enviar');
+  function enviarSolicitud() {
+    var idx = document.getElementById('select-usuario').value;
 
-  btn.disabled = true;
-  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Registrando en planilla...';
+    if (idx === "") {
+      alert("Por favor selecciona quién eres.");
+      return;
+    }
 
-  function restaurarBoton() {
-    btn.disabled = false;
-    btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Enviar Pedido';
-  }
+    var itemsIds = Object.keys(pedidoSeleccionado);
 
-  var payload = {
-    nombre: u.nombre,
-    entidad: u.entidad,
-    departamento: u.departamento,
-    comentario: comentarioTexto,
-    items: itemsPayload
-  };
+    if (itemsIds.length === 0) {
+      alert("Debes agregar al menos 1 insumo a la solicitud.");
+      return;
+    }
 
-  google.script.run
-    .withSuccessHandler(function(resp) {
+    var u = personal[idx];
 
-      // El servidor rechazó el pedido.
-      if (!resp || resp.error || !resp.exito || !resp.pedidoId || !resp.appUrl) {
+    var itemsPayload = [];
+
+    for (var i = 0; i < itemsIds.length; i++) {
+      var id = itemsIds[i];
+
+      var insumoObj = insumos.find(function(item) {
+        return item.id === id;
+      });
+
+      if (!insumoObj) {
+        alert("Uno de los insumos ya no existe. Actualiza la página.");
+        return;
+      }
+
+      var cantidad = Number(pedidoSeleccionado[id]);
+      var stock = Math.max(0, Number(insumoObj.stockDisponible) || 0);
+
+      if (!Number.isInteger(cantidad) || cantidad <= 0) {
+        alert("No puedes enviar un pedido con cantidades iguales o inferiores a cero.");
+        return;
+      }
+
+      if (stock <= 0 || cantidad > stock) {
         alert(
-          resp && resp.error
-            ? resp.error
-            : 'No se pudo confirmar el registro del pedido. Inténtalo nuevamente.'
+          'Stock insuficiente de "' + insumoObj.nombre +
+          '". Disponible: ' + stock +
+          ' unidades. Solicitado: ' + cantidad + '.'
         );
 
-        restaurarBoton();
-
-        // Actualizar el stock mostrado.
         google.script.run
           .withSuccessHandler(cargarDatos)
           .obtenerDatosIniciales();
@@ -269,39 +288,140 @@
         return;
       }
 
-      // Solo llegamos aquí si el servidor confirmó el registro.
-      var textoWsp = '*NUEVO PEDIDO DE INSUMOS*\n';
-      textoWsp += '*ID:* ' + resp.pedidoId + '\n';
-      textoWsp += '*Solicitante:* ' + u.nombre + '\n';
-      textoWsp += '*Entidad:* ' + u.entidad + ' (' + u.departamento + ')\n\n';
-      textoWsp += '*Detalle:* \n';
-
-      itemsPayload.forEach(function(item) {
-        textoWsp += '- ' + item.cantidad + 'x ' + item.nombre + '\n';
+      itemsPayload.push({
+        id: insumoObj.id,
+        nombre: insumoObj.nombre,
+        cantidad: cantidad,
+        precioUnitario: insumoObj.precio
       });
+    }
 
-      if (comentarioTexto !== "") {
-        textoWsp += '\n*Comentario:* ' + comentarioTexto + '\n';
-      }
+    var comentarioTexto = document.getElementById('comentario').value.trim();
+    var btn = document.getElementById('btn-enviar');
 
-      var linkAjuste = resp.appUrl + '?pedidoId=' + resp.pedidoId;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Registrando en planilla...';
 
-      textoWsp += '\n*Ajustar pedido (Solo encargado):*\n' + linkAjuste;
+    function restaurarBoton() {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Enviar Pedido';
+    }
 
-      mensajeWspActual = textoWsp;
+    var payload = {
+      nombre: u.nombre,
+      entidad: u.entidad,
+      departamento: u.departamento,
+      comentario: comentarioTexto,
+      items: itemsPayload
+    };
 
-      restaurarBoton();
+    google.script.run
+      .withSuccessHandler(function(resp) {
 
-      document.getElementById('modal-exito-wsp').classList.remove('hidden');
-    })
-    .withFailureHandler(function(err) {
-      alert('Error al registrar: ' + (err.message || err));
-      restaurarBoton();
-    })
-    .registrarPedido(payload);
-}
+        // El servidor rechazó el pedido.
+        if (!resp || resp.error || !resp.exito || !resp.pedidoId || !resp.appUrl) {
+          alert(
+            resp && resp.error
+              ? resp.error
+              : 'No se pudo confirmar el registro del pedido. Inténtalo nuevamente.'
+          );
 
-    
+          restaurarBoton();
+
+          // Actualizar el stock mostrado.
+          google.script.run
+            .withSuccessHandler(cargarDatos)
+            .obtenerDatosIniciales();
+
+          return;
+        }
+
+        // Solo llegamos aquí si el servidor confirmó el registro.
+        var textoWsp = '*NUEVO PEDIDO DE INSUMOS*\n';
+        textoWsp += '*ID:* ' + resp.pedidoId + '\n';
+        textoWsp += '*Solicitante:* ' + u.nombre + '\n';
+        textoWsp += '*Entidad:* ' + u.entidad + ' (' + u.departamento + ')\n\n';
+        textoWsp += '*Detalle:* \n';
+
+        itemsPayload.forEach(function(item) {
+          textoWsp += '- ' + item.cantidad + 'x ' + item.nombre + '\n';
+        });
+
+        if (comentarioTexto !== "") {
+          textoWsp += '\n*Comentario:* ' + comentarioTexto + '\n';
+        }
+
+        var linkAjuste = resp.appUrl + '?pedidoId=' + resp.pedidoId;
+
+        textoWsp += '\n*Ajustar pedido (Solo encargado):*\n' + linkAjuste;
+
+        mensajeWspActual = textoWsp;
+        pedidoPendienteCancelacion = {
+          pedidoId: resp.pedidoId,
+          nombre: u.nombre,
+          entidad: u.entidad,
+          departamento: u.departamento
+        };
+
+        restaurarBoton();
+
+        document.getElementById('modal-exito-wsp').classList.remove('hidden');
+      })
+      .withFailureHandler(function(err) {
+        alert('Error al registrar: ' + (err.message || err));
+        restaurarBoton();
+      })
+      .registrarPedido(payload);
+  }
+
+
+  function cancelarMiPedido() {
+    if (!pedidoPendienteCancelacion || !pedidoPendienteCancelacion.pedidoId) {
+      alert("No se encontró el pedido pendiente de notificación.");
+      return;
+    }
+
+    var confirmar = confirm(
+      "¿Estás seguro de que deseas cancelar este pedido?" 
+    );
+
+    if (!confirmar) return;
+
+    var btn = document.getElementById('btn-cancelar-mi-pedido');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Cancelando pedido...';
+
+    var pedido = pedidoPendienteCancelacion;
+
+    google.script.run
+      .withSuccessHandler(function(resp) {
+        if (!resp || !resp.exito) {
+          alert(
+            resp && resp.error
+              ? resp.error
+              : "No fue posible cancelar el pedido. Inténtalo nuevamente."
+          );
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-trash-can"></i> Cancelar mi pedido';
+          return;
+        }
+
+        alert("Tu pedido fue cancelado correctamente.");
+        cerrarModalExito();
+      })
+      .withFailureHandler(function(err) {
+        alert("Error al cancelar el pedido: " + (err.message || err));
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-trash-can"></i> Cancelar mi pedido';
+      })
+      .cancelarPedidoAntesDeNotificar(
+        pedido.pedidoId,
+        pedido.nombre,
+        pedido.entidad,
+        pedido.departamento
+      );
+  }
+
   function abrirWhatsappModal() {
     if (!mensajeWspActual) return;
     var urlWsp = 'https://api.whatsapp.com/send?text=' + encodeURIComponent(mensajeWspActual);
@@ -312,6 +432,7 @@
   function cerrarModalExito() {
     document.getElementById('modal-exito-wsp').classList.add('hidden');
     mensajeWspActual = "";
+    pedidoPendienteCancelacion = null;
     reiniciarFormularioSolicitud();
   }
 
@@ -320,6 +441,7 @@
     document.getElementById('comentario').value = "";
     document.getElementById('buscador').value = "";
     document.getElementById('badge-items').innerText = "0 seleccionados";
+    renderizarResumenPedido();
 
     var usuarioGuardado = leerDatoLocal('usuario_recordado_libof');
     if (!usuarioGuardado) {
@@ -333,3 +455,8 @@
       .obtenerDatosIniciales();
   }
 </script>
+
+
+
+
+
