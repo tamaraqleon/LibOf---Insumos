@@ -371,7 +371,7 @@ function cancelarPedidoAntesDeNotificar(pedidoId, nombre, entidad, departamento)
 
 
 function obtenerDetallePedido(pedidoId, pinIngresado) {
-  const PIN_CORRECTO = '1982';
+  const PIN_CORRECTO = 'XXXX';
   if (String(pinIngresado) !== PIN_CORRECTO) {
     return { error: 'PIN incorrecto' };
   }
