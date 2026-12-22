@@ -285,4 +285,3 @@ function solicitarCierreAnual() {
     ui.alert(`Ocurrió un error durante el proceso: ${error.message}`);
   }
 }
-
