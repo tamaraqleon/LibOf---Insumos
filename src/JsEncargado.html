@@ -1,9 +1,16 @@
+
 <script>
   var pedidoAdminData = null;
   var pedidoIdUrl = "";
+  var cambiosPendientesEncargado = false;
+
+  // -----------------------------------------
+  // 1. VALIDAR PIN Y CARGAR PEDIDO
+  // -----------------------------------------
 
   function verificarPin() {
     var pin = document.getElementById('pin-admin').value.trim();
+
     if (!pin) {
       alert("Ingresa el PIN de 4 dígitos.");
       return;
@@ -15,14 +22,19 @@
           alert(resp.error);
           return;
         }
-        
+
         pedidoAdminData = resp;
+        cambiosPendientesEncargado = false;
+
         document.getElementById('caja-pin').classList.add('hidden');
         document.getElementById('bloque-edicion-encargado').classList.remove('hidden');
-        
-        document.getElementById('lbl-solicitante-encargado').innerText = "Solicitante: " + resp.solicitante;
-        document.getElementById('lbl-entidad-encargado').innerText = resp.entidad + " (" + resp.departamento + ")";
-        
+
+        document.getElementById('lbl-solicitante-encargado').innerText =
+          "Solicitante: " + resp.solicitante;
+
+        document.getElementById('lbl-entidad-encargado').innerText =
+          resp.entidad + " (" + resp.departamento + ")";
+
         if (resp.comentario) {
           var notaBox = document.getElementById('lbl-nota-encargado');
           notaBox.innerText = "Nota del solicitante: " + resp.comentario;
@@ -30,6 +42,7 @@
         }
 
         renderizarItemsEdicionEncargado();
+        renderizarCatalogoAdmin();
       })
       .withFailureHandler(function(err) {
         alert("Error: " + (err.message || err));
@@ -37,34 +50,226 @@
       .obtenerDetallePedido(pedidoIdUrl, pin);
   }
 
+
+  // -----------------------------------------
+  // 2. RENDERIZAR MATERIALES DEL PEDIDO
+  // -----------------------------------------
+
   function renderizarItemsEdicionEncargado() {
     var cont = document.getElementById('lista-items-encargado');
+
     if (!pedidoAdminData.items || pedidoAdminData.items.length === 0) {
-      cont.innerHTML = '<p class="text-xs text-slate-500 py-2">No hay artículos en este pedido.</p>';
+      cont.innerHTML =
+        '<p class="text-xs text-slate-500 py-2">No hay artículos en este pedido.</p>';
       return;
     }
 
     cont.innerHTML = pedidoAdminData.items.map(function(item, idx) {
+      var stockTexto = "";
+
+      if (item.stockMaximo !== undefined && item.stockMaximo !== null) {
+        stockTexto =
+          '<p class="text-[10px] text-slate-400 mt-0.5">Máximo permitido: ' +
+          item.stockMaximo +
+          '</p>';
+      }
+
       return '' +
         '<div class="flex justify-between items-center p-3 bg-slate-50 border border-slate-200 rounded-lg">' +
-          '<div class="flex-1 pr-2">' +
-            '<p class="text-sm font-medium text-slate-800">' + item.nombre + '</p>' +
+          '<div class="flex-1 pr-2 min-w-0">' +
+            '<p class="text-sm font-medium text-slate-800 break-words">' +
+              escaparTextoAdmin(item.nombre) +
+            '</p>' +
+            stockTexto +
           '</div>' +
-          '<div class="flex items-center gap-2">' +
-            '<button onclick="modificarCantidadItemAdmin(' + idx + ', -1)" class="w-8 h-8 bg-slate-200 active:bg-slate-300 rounded-lg text-slate-700 font-bold text-base">-</button>' +
-            '<span class="w-7 text-center text-sm font-bold text-slate-800">' + item.cantidad + '</span>' +
-            '<button onclick="modificarCantidadItemAdmin(' + idx + ', 1)" class="w-8 h-8 bg-emerald-600 active:bg-emerald-700 rounded-lg text-white font-bold text-base">+</button>' +
+          '<div class="flex items-center gap-2 shrink-0">' +
+            '<button type="button" onclick="modificarCantidadItemAdmin(' + idx + ', -1)" ' +
+              'class="w-8 h-8 bg-slate-200 active:bg-slate-300 rounded-lg text-slate-700 font-bold text-base">-</button>' +
+            '<span class="w-7 text-center text-sm font-bold text-slate-800">' +
+              item.cantidad +
+            '</span>' +
+            '<button type="button" onclick="modificarCantidadItemAdmin(' + idx + ', 1)" ' +
+              'class="w-8 h-8 bg-emerald-600 active:bg-emerald-700 rounded-lg text-white font-bold text-base">+</button>' +
           '</div>' +
         '</div>';
     }).join('');
   }
 
+
+  // -----------------------------------------
+  // 3. MODIFICAR CANTIDADES
+  // -----------------------------------------
+
   function modificarCantidadItemAdmin(idx, delta) {
-    var actual = pedidoAdminData.items[idx].cantidad;
+    var item = pedidoAdminData.items[idx];
+    var actual = Number(item.cantidad) || 0;
     var nuevo = Math.max(0, actual + delta);
-    pedidoAdminData.items[idx].cantidad = nuevo;
+
+    // Límite visual si el servidor proporcionó el máximo permitido.
+    if (
+      delta > 0 &&
+      item.stockMaximo !== undefined &&
+      item.stockMaximo !== null &&
+      nuevo > Number(item.stockMaximo)
+    ) {
+      alert("No puedes superar el stock disponible para este material.");
+      return;
+    }
+
+    item.cantidad = nuevo;
+    cambiosPendientesEncargado = true;
+
     renderizarItemsEdicionEncargado();
   }
+
+
+  // -----------------------------------------
+  // 4. BUSCAR Y MOSTRAR CATÁLOGO
+  // -----------------------------------------
+
+  function renderizarCatalogoAdmin() {
+    var cont = document.getElementById('lista-catalogo-admin');
+
+    if (!pedidoAdminData.insumos || !Array.isArray(pedidoAdminData.insumos)) {
+      cont.innerHTML =
+        '<p class="text-xs text-amber-700 bg-amber-50 p-3 rounded-lg">' +
+        'No se recibió el catálogo del inventario. Lo conectaremos desde Código.gs.' +
+        '</p>';
+      return;
+    }
+
+    filtrarInsumosAdmin();
+  }
+
+
+  function filtrarInsumosAdmin() {
+    if (!pedidoAdminData || !Array.isArray(pedidoAdminData.insumos)) {
+      return;
+    }
+
+    var buscador = document.getElementById('buscador-insumos-admin');
+    var cont = document.getElementById('lista-catalogo-admin');
+
+    var texto = buscador.value.trim().toLowerCase();
+
+    var resultados = pedidoAdminData.insumos.filter(function(insumo) {
+      var nombre = String(insumo.nombre || "").toLowerCase();
+      var categoria = String(insumo.categoria || "").toLowerCase();
+
+      return nombre.includes(texto) || categoria.includes(texto);
+    });
+
+    if (resultados.length === 0) {
+      cont.innerHTML =
+        '<p class="text-xs text-slate-400 text-center py-3">' +
+        'No se encontraron materiales.' +
+        '</p>';
+      return;
+    }
+
+    cont.innerHTML = resultados.map(function(insumo) {
+      var stock = Number(insumo.stockDisponible) || 0;
+
+      var yaAgregado = pedidoAdminData.items.some(function(item) {
+        return item.id && String(item.id) === String(insumo.id);
+      });
+
+      var boton;
+
+      if (stock <= 0) {
+        boton =
+          '<button type="button" disabled class="text-xs px-3 py-2 rounded-lg bg-slate-100 text-slate-400 font-semibold">' +
+          'Sin stock' +
+          '</button>';
+      } else if (yaAgregado) {
+        boton =
+          '<button type="button" disabled class="text-xs px-3 py-2 rounded-lg bg-emerald-50 text-emerald-700 font-semibold">' +
+          'Ya agregado' +
+          '</button>';
+      } else {
+        boton =
+          '<button type="button" onclick="agregarInsumoAdmin(\'' +
+          escaparAtributoAdmin(insumo.id) +
+          '\')" class="text-xs px-3 py-2 rounded-lg bg-emerald-600 active:bg-emerald-700 text-white font-semibold">' +
+          '<i class="fa-solid fa-plus mr-1"></i> Añadir' +
+          '</button>';
+      }
+
+      return '' +
+        '<div class="flex justify-between items-center gap-2 p-3 bg-slate-50 border border-slate-200 rounded-lg">' +
+          '<div class="flex-1 min-w-0">' +
+            '<p class="text-sm font-medium text-slate-800 break-words">' +
+              escaparTextoAdmin(insumo.nombre) +
+            '</p>' +
+            '<p class="text-[11px] text-slate-500 mt-0.5">' +
+              'Stock disponible: ' + stock +
+            '</p>' +
+          '</div>' +
+          '<div class="shrink-0">' + boton + '</div>' +
+        '</div>';
+    }).join('');
+  }
+
+
+  // -----------------------------------------
+  // 5. AÑADIR MATERIAL AL PEDIDO
+  // -----------------------------------------
+
+  function agregarInsumoAdmin(id) {
+    var insumo = pedidoAdminData.insumos.find(function(item) {
+      return String(item.id) === String(id);
+    });
+
+    if (!insumo) {
+      alert("No se encontró el material seleccionado.");
+      return;
+    }
+
+    var stock = Number(insumo.stockDisponible) || 0;
+
+    if (stock <= 0) {
+      alert("Este material no tiene stock disponible.");
+      return;
+    }
+
+    var existente = pedidoAdminData.items.find(function(item) {
+      return item.id && String(item.id) === String(insumo.id);
+    });
+
+    if (existente) {
+      alert("Este material ya está en el pedido. Puedes modificar su cantidad desde la lista superior.");
+      return;
+    }
+
+    pedidoAdminData.items.push({
+      id: insumo.id,
+      nombre: insumo.nombre,
+      cantidad: 1,
+      precioUnitario: Number(insumo.precio) || 0,
+      stockMaximo: stock
+    });
+
+    cambiosPendientesEncargado = true;
+
+    renderizarItemsEdicionEncargado();
+    filtrarInsumosAdmin();
+
+    var mensaje = document.getElementById('mensaje-catalogo-admin');
+    mensaje.innerText = "Material añadido al pedido. Recuerda confirmar los cambios.";
+    mensaje.className =
+      "text-xs rounded-lg p-2 bg-emerald-50 text-emerald-700";
+
+    // Desplazar la vista hacia la lista de materiales.
+    document.getElementById('lista-items-encargado').scrollIntoView({
+      behavior: 'smooth',
+      block: 'nearest'
+    });
+  }
+
+
+  // -----------------------------------------
+  // 6. GUARDAR CAMBIOS EN PLANILLA
+  // -----------------------------------------
 
   function guardarAjusteEncargado() {
     var pin = document.getElementById('pin-admin').value.trim();
@@ -72,23 +277,30 @@
     var btnWsp = document.getElementById('btn-wsp-ajustado');
 
     btn.disabled = true;
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Actualizando planilla...';
+    btn.innerHTML =
+      '<i class="fa-solid fa-spinner fa-spin"></i> Actualizando planilla...';
 
     google.script.run
       .withSuccessHandler(function(resp) {
         if (resp.error) {
           alert(resp.error);
           btn.disabled = false;
-          btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Confirmar Cambios en Planilla';
+          btn.innerHTML =
+            '<i class="fa-solid fa-floppy-disk"></i> Confirmar Cambios en Planilla';
           return;
         }
+
+        cambiosPendientesEncargado = false;
 
         var textoAjustado = '*PEDIDO AJUSTADO POR ENCARGADO*\n';
         textoAjustado += '*ID:* ' + pedidoAdminData.pedidoId + '\n';
         textoAjustado += '*Solicitante:* ' + pedidoAdminData.solicitante + '\n\n';
-        textoAjustado += '*Cantidades autorizadas:* \n';
+        textoAjustado += '*Cantidades autorizadas:*\n';
 
-        var aprobados = pedidoAdminData.items.filter(function(it) { return it.cantidad > 0; });
+        var aprobados = pedidoAdminData.items.filter(function(it) {
+          return Number(it.cantidad) > 0;
+        });
+
         if (aprobados.length > 0) {
           aprobados.forEach(function(it) {
             textoAjustado += '- ' + it.cantidad + 'x ' + it.nombre + '\n';
@@ -97,22 +309,75 @@
           textoAjustado += '- Sin insumos aprobados (0 unidades)\n';
         }
 
-        var urlWsp = 'https://api.whatsapp.com/send?text=' + encodeURIComponent(textoAjustado);
-        
+        var urlWsp =
+          'https://api.whatsapp.com/send?text=' +
+          encodeURIComponent(textoAjustado);
+
         btn.classList.add('hidden');
         btnWsp.href = urlWsp;
         btnWsp.classList.remove('hidden');
+
+        alert("Los cambios del pedido se guardaron correctamente.");
       })
       .withFailureHandler(function(err) {
         alert('Error: ' + (err.message || err));
         btn.disabled = false;
-        btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Confirmar Cambios en Planilla';
+        btn.innerHTML =
+          '<i class="fa-solid fa-floppy-disk"></i> Confirmar Cambios en Planilla';
       })
-      .actualizarDetalleEncargado(pedidoAdminData.fila, pedidoAdminData.items, pedidoAdminData.comentario, pin);
+      .actualizarDetalleEncargado(
+        pedidoAdminData.fila,
+        pedidoAdminData.items,
+        pedidoAdminData.comentario,
+        pin
+      );
   }
 
+
+  // -----------------------------------------
+  // 7. DESPACHAR PEDIDO
+  // -----------------------------------------
+
+  function despacharPedido() {
+    if (cambiosPendientesEncargado) {
+      alert("Primero debes confirmar los cambios en la planilla antes de notificar el despacho.");
+      return;
+    }
+
+    var aprobados = pedidoAdminData.items.filter(function(item) {
+      return Number(item.cantidad) > 0;
+    });
+
+    var texto = '*PEDIDO DESPACHADO*\n';
+    texto += '*ID:* ' + pedidoAdminData.pedidoId + '\n';
+    texto += '*Solicitante:* ' + pedidoAdminData.solicitante + '\n\n';
+    texto += 'Los siguientes materiales han sido despachados:\n';
+
+    if (aprobados.length > 0) {
+      aprobados.forEach(function(item) {
+        texto += '- ' + item.cantidad + 'x ' + item.nombre + '\n';
+      });
+    } else {
+      texto += '- Sin materiales aprobados.\n';
+    }
+
+    texto += '\n_El pedido ha sido despachado. Puedes coordinar la entrega de los materiales._';
+
+    var url = 'https://api.whatsapp.com/send?text=' + encodeURIComponent(texto);
+
+    window.open(url, '_blank');
+  }
+
+
+  // -----------------------------------------
+  // 8. ANULAR PEDIDO
+  // -----------------------------------------
+
   function anularPedido() {
-    var confirmacion = confirm("¿Estás seguro de que deseas anular y cancelar este pedido?");
+    var confirmacion = confirm(
+      "¿Estás seguro de que deseas anular y cancelar este pedido?"
+    );
+
     if (!confirmacion) return;
 
     var motivo = prompt("Motivo de la anulación (opcional):", "");
@@ -124,7 +389,9 @@
     var btnWsp = document.getElementById('btn-wsp-ajustado');
 
     btnAnular.disabled = true;
-    btnAnular.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Anulando pedido...';
+    btnAnular.innerHTML =
+      '<i class="fa-solid fa-spinner fa-spin"></i> Anulando pedido...';
+
     btnGuardar.classList.add('hidden');
 
     google.script.run
@@ -132,7 +399,8 @@
         if (resp.error) {
           alert(resp.error);
           btnAnular.disabled = false;
-          btnAnular.innerHTML = '<i class="fa-solid fa-ban"></i> Anular / Cancelar Pedido';
+          btnAnular.innerHTML =
+            '<i class="fa-solid fa-ban"></i> Anular / Cancelar Pedido';
           btnGuardar.classList.remove('hidden');
           return;
         }
@@ -143,22 +411,56 @@
         var textoAnulado = '*PEDIDO CANCELADO*\n';
         textoAnulado += '*ID:* ' + pedidoAdminData.pedidoId + '\n';
         textoAnulado += '*Solicitante:* ' + pedidoAdminData.solicitante + '\n';
+
         if (motivo && motivo.trim() !== '') {
           textoAnulado += '*Motivo:* ' + motivo.trim() + '\n';
         }
-        textoAnulado += '\n_Este pedido ha sido dado de baja en el sistema y no será despachado._';
 
-        var urlWsp = 'https://api.whatsapp.com/send?text=' + encodeURIComponent(textoAnulado);
+        textoAnulado +=
+          '\n_Este pedido ha sido dado de baja en el sistema y no será despachado._';
+
+        var urlWsp =
+          'https://api.whatsapp.com/send?text=' +
+          encodeURIComponent(textoAnulado);
+
         btnWsp.href = urlWsp;
         btnWsp.classList.remove('hidden');
-        btnWsp.innerHTML = '<i class="fa-brands fa-whatsapp text-lg"></i> Notificar Cancelación por WhatsApp';
+        btnWsp.innerHTML =
+          '<i class="fa-brands fa-whatsapp text-lg"></i> Notificar Cancelación por WhatsApp';
       })
       .withFailureHandler(function(err) {
         alert('Error: ' + (err.message || err));
         btnAnular.disabled = false;
-        btnAnular.innerHTML = '<i class="fa-solid fa-ban"></i> Anular / Cancelar Pedido';
+        btnAnular.innerHTML =
+          '<i class="fa-solid fa-ban"></i> Anular / Cancelar Pedido';
         btnGuardar.classList.remove('hidden');
       })
-      .anularPedidoEncargado(pedidoAdminData.fila, pedidoAdminData.pedidoId, pedidoAdminData.solicitante, motivo, pin);
+      .anularPedidoEncargado(
+        pedidoAdminData.fila,
+        pedidoAdminData.pedidoId,
+        pedidoAdminData.solicitante,
+        motivo,
+        pin
+      );
   }
+
+
+  // -----------------------------------------
+  // 9. UTILIDADES PARA MOSTRAR TEXTO SEGURO
+  // -----------------------------------------
+
+  function escaparTextoAdmin(valor) {
+    return String(valor === null || valor === undefined ? "" : valor)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  }
+
+
+  function escaparAtributoAdmin(valor) {
+    return escaparTextoAdmin(valor);
+  }
+
 </script>
