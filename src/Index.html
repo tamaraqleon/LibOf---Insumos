@@ -5,7 +5,8 @@
   <title>LibOf</title>
   <?!= include('Estilos'); ?>
 </head>
-<body class="bg-slate-50 text-slate-800 pb-28 font-sans">
+
+<body class="bg-slate-50 text-slate-800 pb-56 font-sans">
 
   <!-- Encabezado -->
   <header class="bg-emerald-600 text-white p-4 shadow sticky top-0 z-20 flex justify-between items-center">
@@ -46,6 +47,7 @@
 
   <!-- VISTA 1: FORMULARIO DE SOLICITUD -->
   <main id="vista-solicitud" class="max-w-md mx-auto p-4 space-y-4">
+
     <!-- Solicitante -->
     <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
       <div class="flex justify-between items-center">
@@ -93,9 +95,10 @@
 
   <!-- VISTA 2: PANEL DE AJUSTE (ENCARGADO) -->
   <main id="vista-encargado" class="hidden max-w-md mx-auto p-4 space-y-4">
+
     <div id="caja-pin" class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
       <h2 class="font-bold text-slate-800 text-base">Ajuste de Pedido</h2>
-      <p class="text-xs text-slate-500">Ingresa tu PIN de encargado para modificar las cantidades de esta solicitud.</p>
+      <p class="text-xs text-slate-500">Ingresa tu PIN de encargado para modificar esta solicitud.</p>
       <div class="flex gap-2">
         <input type="password" id="pin-admin" maxlength="4" placeholder="PIN" class="flex-1 p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm tracking-widest text-center font-mono outline-none focus:ring-2 focus:ring-emerald-500">
         <button onclick="verificarPin()" class="bg-slate-800 active:bg-slate-900 text-white px-5 py-2.5 rounded-lg text-sm font-semibold">Validar</button>
@@ -103,6 +106,8 @@
     </div>
 
     <div id="bloque-edicion-encargado" class="hidden space-y-4">
+
+      <!-- Datos de la solicitud -->
       <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-2">
         <h3 class="font-semibold text-xs text-slate-500 uppercase tracking-wide">Datos de la Solicitud</h3>
         <p class="text-sm font-medium text-slate-800" id="lbl-solicitante-encargado"></p>
@@ -110,24 +115,82 @@
         <div id="lbl-nota-encargado" class="hidden text-xs bg-amber-50 text-amber-800 p-2 rounded-lg"></div>
       </div>
 
+      <!-- Ajustar cantidades -->
       <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
-        <h3 class="font-semibold text-xs text-slate-500 uppercase tracking-wide">Ajustar Cantidades</h3>
+        <h3 class="font-semibold text-xs text-slate-500 uppercase tracking-wide">Materiales del Pedido</h3>
+        <p class="text-xs text-slate-400">Modifica las cantidades con los botones + y −. Los materiales añadidos también aparecerán aquí.</p>
         <div id="lista-items-encargado" class="space-y-2"></div>
       </div>
 
+      <!-- Añadir materiales -->
+      <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+        <div>
+          <h3 class="font-semibold text-xs text-slate-500 uppercase tracking-wide flex items-center gap-2">
+            <i class="fa-solid fa-circle-plus text-emerald-600"></i>
+            Añadir Materiales
+          </h3>
+          <p class="text-xs text-slate-400 mt-1">Busca otros productos del inventario para incorporarlos a este mismo pedido.</p>
+        </div>
+
+        <input
+          type="text"
+          id="buscador-insumos-admin"
+          placeholder="Buscar material..."
+          oninput="filtrarInsumosAdmin()"
+          class="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none"
+        >
+
+        <div
+          id="lista-catalogo-admin"
+          class="space-y-2 max-h-64 overflow-y-auto pr-1"
+        >
+          <p class="text-xs text-slate-400 text-center py-3">El catálogo estará disponible al validar el PIN.</p>
+        </div>
+
+        <p id="mensaje-catalogo-admin" class="hidden text-xs rounded-lg p-2"></p>
+      </div>
+
+      <!-- Acciones del encargado -->
       <div class="space-y-2 pt-2">
+
         <button id="btn-guardar-ajuste" onclick="guardarAjusteEncargado()" class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow flex justify-center items-center gap-2 transition active:scale-95 text-sm">
           <i class="fa-solid fa-floppy-disk"></i> Confirmar Cambios en Planilla
         </button>
+
         <button id="btn-anular-pedido" onclick="anularPedido()" class="w-full py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold rounded-xl flex justify-center items-center gap-2 transition active:scale-95 text-sm">
           <i class="fa-solid fa-ban"></i> Anular / Cancelar Pedido
         </button>
+
         <a id="btn-wsp-ajustado" href="#" target="_blank" class="hidden w-full py-3 bg-green-600 hover:bg-green-700 text-white font-semibold rounded-xl shadow flex justify-center items-center gap-2 transition active:scale-95 text-sm text-center">
           <i class="fa-brands fa-whatsapp text-lg"></i> Enviar Notificación a WhatsApp
         </a>
+
+        <button id="btn-despachado" onclick="despacharPedido()" class="w-full py-3 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-xl shadow flex justify-center items-center gap-2 transition active:scale-95 text-sm">
+          <i class="fa-solid fa-truck"></i> Despachado
+        </button>
+
       </div>
     </div>
   </main>
+
+  <!-- Resumen flotante del pedido -->
+  <div id="resumen-pedido-flotante"
+      class="hidden fixed bottom-[76px] left-0 right-0 z-30 px-3">
+    <div class="max-w-md mx-auto bg-white border border-emerald-200 rounded-xl shadow-lg p-3">
+      <div class="flex justify-between items-center mb-2">
+        <h3 class="text-xs font-bold uppercase tracking-wide text-emerald-700 flex items-center gap-2">
+          <i class="fa-solid fa-cart-shopping"></i>
+          Mi pedido
+        </h3>
+        <span id="resumen-pedido-contador"
+              class="text-[11px] font-semibold text-slate-500"></span>
+      </div>
+
+      <div id="resumen-pedido-lista"
+          class="space-y-1 max-h-24 overflow-y-auto pr-1">
+      </div>
+    </div>
+  </div>
 
   <!-- Barra inferior fija para enviar pedido -->
   <div id="barra-accion-usuario" class="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 p-3 z-20">
@@ -138,10 +201,10 @@
     </div>
   </div>
 
- <!-- Modal de Notificación Obligatoria para WhatsApp -->
+  <!-- Modal de Notificación Obligatoria para WhatsApp -->
   <div id="modal-exito-wsp" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
     <div class="bg-white w-full max-w-sm rounded-2xl p-6 text-center shadow-2xl border border-slate-100 space-y-4">
-      
+
       <!-- Ícono verde destacado -->
       <div class="w-16 h-16 mx-auto bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center text-3xl">
         <i class="fa-solid fa-circle-check"></i>
@@ -155,10 +218,14 @@
         </p>
       </div>
 
-      <!-- Única acción posible: Enviar WhatsApp -->
-      <div class="pt-2">
+      <!-- Acciones disponibles antes de notificar al encargado -->
+      <div class="pt-2 space-y-2">
         <button onclick="abrirWhatsappModal()" class="w-full py-4 bg-green-600 hover:bg-green-700 active:bg-green-800 text-white font-bold rounded-xl shadow-lg flex justify-center items-center gap-2 text-base transition active:scale-95 animate-pulse">
           <i class="fa-brands fa-whatsapp text-2xl"></i> Enviar a WhatsApp
+        </button>
+
+        <button id="btn-cancelar-mi-pedido" onclick="cancelarMiPedido()" class="w-full py-3 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 font-semibold rounded-xl flex justify-center items-center gap-2 text-sm transition active:scale-95">
+          <i class="fa-solid fa-trash-can"></i> Cancelar mi pedido
         </button>
       </div>
 
@@ -171,17 +238,53 @@
 
   <!-- Inicializador Global -->
   <script>
-    window.onload = function() {
+    // Inicialización de LibOf y comprobación del banner.
+    // addEventListener evita reemplazar window.onload de otros módulos.
+    window.addEventListener('load', function() {
+      // Mostrar banner de instalación
       try {
-        var ua = window.navigator.userAgent.toLowerCase();
-        var esMovil = /iphone|ipad|ipod|android/.test(ua);
-        var descartado = leerDatoLocal('banner_libof_descartado') === 'true';
+        var ua = navigator.userAgent.toLowerCase();
+        var esMovil = /android|iphone|ipad|ipod/.test(ua);
 
-        if (esMovil && !descartado) {
-          document.getElementById('banner-instalar').classList.remove('hidden');
+        var instalada =
+          window.matchMedia('(display-mode: standalone)').matches ||
+          window.navigator.standalone === true;
+
+        var descartado = false;
+
+        // Leer localStorage directamente para que un error en leerDatoLocal
+        // no impida mostrar el banner.
+        try {
+          descartado = localStorage.getItem('banner_libof_descartado') === 'true';
+        } catch (storageError) {
+          descartado = false;
+          console.warn('No se pudo leer el descarte del banner:', storageError);
         }
-      } catch(e) {}
 
+        var banner = document.getElementById('banner-instalar');
+
+        if (banner) {
+          if (esMovil && !instalada && !descartado) {
+            banner.classList.remove('hidden');
+            banner.style.setProperty('display', 'flex', 'important');
+          } else {
+            banner.classList.add('hidden');
+            banner.style.setProperty('display', 'none', 'important');
+          }
+        }
+
+        console.log('LibOf banner diagnóstico:', {
+          movil: esMovil,
+          instalada: instalada,
+          descartado: descartado,
+          bannerEncontrado: !!banner,
+          userAgent: ua
+        });
+      } catch(e) {
+        console.error('Error al mostrar el banner LibOf:', e);
+      }
+
+      // Inicialización normal de LibOf
       google.script.url.getLocation(function(loc) {
         pedidoIdUrl = (loc && loc.parameter && loc.parameter.pedidoId) ? loc.parameter.pedidoId : "";
 
@@ -199,7 +302,7 @@
             .obtenerDatosIniciales();
         }
       });
-    };
+    });
 
     function mostrarGuiaInstalacion() {
       var ua = window.navigator.userAgent.toLowerCase();
@@ -218,14 +321,23 @@
     }
 
     function cerrarGuiaInstalar() {
+      // Cerrar solamente la guía; el banner permanece hasta que se presione X.
       document.getElementById('modal-guia-instalar').classList.add('hidden');
-      descartarBannerInstalar();
     }
 
     function descartarBannerInstalar() {
-      guardarDatoLocal('banner_libof_descartado', 'true');
+      // Guardar descarte solo al presionar la X.
+      try {
+        localStorage.setItem('banner_libof_descartado', 'true');
+      } catch(e) {
+        console.warn('No se pudo guardar el descarte del banner:', e);
+      }
+
       var banner = document.getElementById('banner-instalar');
-      if (banner) banner.classList.add('hidden');
+      if (banner) {
+        banner.classList.add('hidden');
+        banner.style.setProperty('display', 'none', 'important');
+      }
     }
   </script>
 </body>
